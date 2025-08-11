@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Doodle Jump — Vanilla JS</title>
+
+  <!-- Mobile-friendly -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+
+  <style>
+    :root{
+      --bg:#0f172a; --panel:#0b1220cc; --text:#e5e7eb; --muted:#94a3b8;
+      --accent:#22d3ee; --accent2:#a78bfa; --platform:#10b981; --bad:#f87171;
+    }
+    *{box-sizing:border-box}
+    html,body{height:100%; overscroll-behavior:none; background:var(--bg); color:var(--text); -webkit-touch-callout:none}
+    body{
+      margin:0; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial;
+      display:grid; place-items:center;
+      padding: env(safe-area-inset-top) env(safe-area-inset-right)
+               env(safe-area-inset-bottom) env(safe-area-inset-left);
+      user-select:none;
+    }
+
+    .wrap{width:min(94vw, 760px)}
+    .bar{display:flex; justify-content:space-between; align-items:center; gap:8px; margin:8px 0}
+    .btn{
+      -webkit-tap-highlight-color:transparent; appearance:none; cursor:pointer;
+      border:1px solid #334155; background:#0b1220; color:var(--text);
+      padding:8px 12px; border-radius:12px; font-weight:600;
+    }
+    .btn:active{transform:translateY(1px)}
+    .tiny{font-size:12px; color:var(--muted)}
+
+    .stage{position:relative; border-radius:16px; overflow:hidden; border:1px solid #1f2937}
+    canvas{display:block; width:100%; height:auto; background:#0b1020; touch-action:none}
+
+    .hud{
+      position:absolute; top:10px; left:10px; display:flex; gap:8px; align-items:center;
+      background:#0b1220cc; border:1px solid #1f2937; padding:6px 10px; border-radius:12px;
+    }
+
+    .overlay{position:absolute; inset:0; display:grid; place-items:center; pointer-events:none}
+    .panel{
+      pointer-events:auto; background:var(--panel); border:1px solid #1f2937;
+      padding:18px 22px; border-radius:16px; text-align:center; backdrop-filter:blur(8px)
+    }
+    .panel h2{margin:0 0 6px; font-size:22px}
+    .kbd{display:inline-grid; place-items:center; min-width:28px; padding:2px 8px;
+      border-radius:8px; border:1px solid #334155; background:#0b1220; color:#cbd5e1; font-weight:700}
+
+    /* On-screen controls (mobile) */
+    .controls{
+      position:absolute; bottom:10px; left:0; right:0; display:flex; justify-content:space-between; gap:8px;
+      padding:0 10px; pointer-events:none;
+    }
+    .pad{
+      pointer-events:auto; width:42%; height:56px; background:#0b1220cc; border:1px solid #1f2937;
+      border-radius:14px; display:grid; place-items:center; font-weight:800;
+      -webkit-tap-highlight-color:transparent;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="bar">
+      <div class="tiny">Tilt or use ⬅️ ➡️ / on-screen pads • P to pause</div>
+      <div>
+        <button class="btn" id="startBtn">Start</button>
+        <button class="btn" id="pauseBtn">Pause</button>
+        <button class="btn" id="resetBtn">Reset</button>
+      </div>
+    </div>
+
+    <div class="stage">
+      <canvas id="game" width="420" height="700" aria-label="Doodle Jump style game"></canvas>
+
+      <div class="hud" aria-live="polite">
+        <div>Score: <strong id="score">0</strong></div>
+        <div>Best: <strong id="best">0</strong></div>
+      </div>
+
+      <div class="overlay" id="overlay">
+        <div class="panel" id="panel">
+          <h2>Doodle-Style Jump</h2>
+          <p>Press <span class="kbd">Start</span> or tap the screen to play.<br>
+          Move with ⬅️/➡️, on-screen pads, or allow <b>tilt</b> when prompted.</p>
+          <p class="tiny">Land on platforms to keep rising. Don’t fall off the bottom.</p>
+          <button class="btn" id="tiltBtn">Enable Tilt</button>
+        </div>
+      </div>
+
+      <div class="controls">
+        <div class="pad" id="padLeft">◀</div>
+        <div class="pad" id="padRight">▶</div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+  ;(() => {
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d', { alpha:false });
+    const overlay = document.getElementById('overlay');
+    const panel   = document.getElementById('panel');
+    const scoreEl = document.getElementById('score');
+    const bestEl  = document.getElementById('best');
+
+    const startBtn = document.getElementById('startBtn');
+    const pauseBtn = document.getElementById('pauseBtn');
+    const resetBtn = document.getElementById('resetBtn');
+    const padLeft  = document.getElementById('padLeft');
+    const padRight = document.getElementById('padRight');
+    const tiltBtn  = document.getElementById('tiltBtn');
+
+    // Canvas base units; we scale for Retina for crispness
+    const BASE_W = 420, BASE_H = 700;
+    const scale = {x:1, y:1};
+    const fitDPR = () => {
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const w = canvas.clientWidth;
+      const h = Math.round(w * (BASE_H/BASE_W));
+      canvas.style.height = h + 'px';
+      canvas.width  = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+      scale.x = canvas.width / BASE_W;
+      scale.y = canvas.height / BASE_H;
+      ctx.setTransform(scale.x,0,0,scale.y,0,0);
+    };
+    new ResizeObserver(fitDPR).observe(canvas);
+    fitDPR();
+
+    // Game state
+    const STATE = { READY:'ready', PLAY:'play', PAUSE:'pause', OVER:'over' };
+    let state = STATE.READY;
+
+    // Physics
+    const GRAVITY = 0.35;
+    const JUMP_VY = -10.8;
+    const MOVE_ACC = 0.5;
+    const MOVE_FRICTION = 0.92;
+    const MAX_HSPEED = 5.2;
+
+    // World
+    const GROUND_Y = BASE_H - 40;
+    const PLATFORM_COUNT = 18;
+    const PLATFORM_MIN_GAP = 30;
+    const PLATFORM_MAX_GAP = 60;
+    const PLATFORM_W = 72;
+    const PLATFORM_H = 12;
+
+    // Player
+    const player = {
+      x: BASE_W/2,
+      y: BASE_H - 80,
+      vx: 0,
+      vy: 0,
+      r: 16,
+      facing: 1,
+      colorA: '#22d3ee',
+      colorB: '#a78bfa',
+      maxHeight: BASE_H - 80 // track highest world Y (smaller is higher)
+    };
+
+    // Camera
+    let camY = 0; // how far world is shifted down (positive = player climbed up)
+
+    // Input
+    let keyLeft = false, keyRight = false;
+    let padLeftDown = false, padRightDown = false;
+    let tiltEnabled = false, tiltGamma = 0; // device orientation
+
+    // Score
+    let score = 0;
+    let best = Number(localStorage.getItem('doodle_best') || 0);
+    bestEl.textContent = best;
+
+    // Platforms (some can move)
+    const platforms = [];
+
+    function resetWorld() {
+      platforms.length = 0;
+      camY = 0;
+      player.x = BASE_W/2;
+      player.y = BASE_H - 80;
+      player.vx = 0;
+      player.vy = JUMP_VY * 0.6; // gentle start upward
+      player.maxHeight = player.y;
+      score = 0; scoreEl.textContent = '0';
+
+      // seed platforms upward from bottom to well above the screen
+      let y = BASE_H - 20;
+      while (platforms.length < PLATFORM_COUNT) {
+        y -= rand(PLATFORM_MIN_GAP, PLATFORM_MAX_GAP);
+        platforms.push(makePlatform(rand(20, BASE_W-20-PLATFORM_W), y));
+      }
+    }
+
+    function makePlatform(x, y) {
+      // 15% chance of moving horizontally
+      const moving = Math.random() < 0.15;
+      const dir = Math.random() < 0.5 ? -1 : 1;
+      const speed = moving ? rand(0.6, 1.2) : 0;
+      // 10% chance of fragile (breaks after landing once)
+      const fragile = !moving && Math.random() < 0.10;
+      return { x, y, w: PLATFORM_W, h: PLATFORM_H, moving, dir, speed, fragile, broken:false };
+    }
+
+    // Utils
+    function rand(a,b){ return Math.random()*(b-a)+a; }
+    function clamp(v,a,b){ return Math.max(a, Math.min(b, v)); }
+
+    // Input handlers
+    window.addEventListener('keydown', (e)=>{
+      if(e.key === 'ArrowLeft' || e.key === 'a'){ keyLeft = true; }
+      if(e.key === 'ArrowRight'|| e.key === 'd'){ keyRight = true; }
+      if(e.key.toLowerCase() === 'p') togglePause();
+    });
+    window.addEventListener('keyup', (e)=>{
+      if(e.key === 'ArrowLeft' || e.key === 'a'){ keyLeft = false; }
+      if(e.key === 'ArrowRight'|| e.key === 'd'){ keyRight = false; }
+    });
+
+    // Pads
+    const on = (el, ev, fn, opt)=>el.addEventListener(ev, fn, opt);
+    on(padLeft, 'pointerdown', ()=>padLeftDown=true);
+    on(padLeft, 'pointerup',   ()=>padLeftDown=false);
+    on(padLeft, 'pointerleave',()=>padLeftDown=false);
+    on(padRight,'pointerdown', ()=>padRightDown=true);
+    on(padRight,'pointerup',   ()=>padRightDown=false);
+    on(padRight,'pointerleave',()=>padRightDown=false);
+
+    // Tilt (iOS permission)
+    tiltBtn.onclick = async () => {
+      try {
+        if (typeof DeviceMotionEvent !== 'undefined' &&
+            typeof DeviceMotionEvent.requestPermission === 'function') {
+          const res = await DeviceMotionEvent.requestPermission();
+          if (res !== 'granted') return;
+        }
+        window.addEventListener('deviceorientation', (e)=>{
+          // gamma: left(-) / right(+)
+          if (typeof e.gamma === 'number') tiltGamma = e.gamma;
+        });
+        tiltEnabled = true;
+        tiltBtn.textContent = 'Tilt Enabled';
+      } catch {}
+    };
+
+    // Buttons
+    startBtn.onclick = ()=>startGame();
+    pauseBtn.onclick = ()=>togglePause();
+    resetBtn.onclick = ()=>{ resetWorld(); showReady(); };
+
+    // Prevent scrolling during play
+    const stopTouch = e => { if(state===STATE.PLAY) e.preventDefault(); };
+    canvas.addEventListener('touchstart', stopTouch, {passive:false});
+    canvas.addEventListener('touchmove',  stopTouch, {passive:false});
+    canvas.addEventListener('pointerdown', ()=>{ if(state!==STATE.PLAY) startGame(); });
+
+    document.addEventListener('visibilitychange', ()=>{
+      if(document.hidden && state===STATE.PLAY) togglePause(true);
+    });
+
+    function showOverlay(title, subtitle, sub2){
+      panel.querySelector('h2').textContent = title;
+      const ps = panel.querySelectorAll('p');
+      if(ps[0]) ps[0].innerHTML = subtitle || '';
+      if(ps[1]) ps[1].innerHTML = sub2 || '';
+      overlay.style.display = 'grid';
+    }
+    function hideOverlay(){ overlay.style.display='none'; }
+
+    function showReady(){
+      state = STATE.READY;
+      showOverlay('Doodle-Style Jump',
+        'Press <b>Start</b> or tap to play. Move with ⬅️/➡️, pads, or enable <b>tilt</b>.',
+        'Land on platforms to keep rising. Don’t fall off the bottom.');
+      draw(); // render title screen
+    }
+
+    function startGame(){
+      if(state === STATE.PLAY) return;
+      state = STATE.PLAY;
+      hideOverlay();
+      lastTs = performance.now();
+      requestAnimationFrame(loop);
+    }
+
+    function togglePause(silent){
+      if(state === STATE.PLAY){ state = STATE.PAUSE; if(!silent) showOverlay('Paused','Press <span class="kbd">P</span> or Start to resume.'); }
+      else if(state === STATE.PAUSE){ state = STATE.PLAY; hideOverlay(); lastTs = performance.now(); requestAnimationFrame(loop); }
+    }
+
+    function gameOver(){
+      state = STATE.OVER;
+      best = Math.max(best, Math.floor(score));
+      localStorage.setItem('doodle_best', String(best));
+      bestEl.textContent = best;
+      showOverlay('Game Over', `Score: <b>${Math.floor(score)}</b>`, 'Tap or press Start to play again.');
+    }
+
+    // Physics & update
+    function update(dt){
+      // Horizontal input
+      let ax = 0;
+      if (keyLeft || padLeftDown) ax -= MOVE_ACC;
+      if (keyRight || padRightDown) ax += MOVE_ACC;
+
+      if (tiltEnabled) {
+        // tiltGamma roughly [-45, +45] -> map to acceleration
+        ax += clamp(tiltGamma / 20, -1.2, 1.2) * MOVE_ACC;
+      }
+
+      player.vx += ax;
+      player.vx *= MOVE_FRICTION;
+      player.vx = clamp(player.vx, -MAX_HSPEED, MAX_HSPEED);
+      player.x += player.vx;
+
+      // Wrap around edges
+      if (player.x < -player.r) player.x = BASE_W + player.r;
+      if (player.x > BASE_W + player.r) player.x = -player.r;
+
+      // Vertical
+      player.vy += GRAVITY;
+      player.y += player.vy;
+
+      // Collision with platforms — only when falling
+      if (player.vy > 0) {
+        for (const p of platforms) {
+          // platform rect
+          if (player.x > p.x - 4 && player.x < p.x + p.w + 4) {
+            const py = player.y + player.r;
+            if (py > p.y && py < p.y + p.h + 8) {
+              // Landed
+              if (!p.broken) {
+                player.vy = JUMP_VY;
+                if (p.fragile) p.broken = true;
+              }
+            }
+          }
+        }
+      }
+
+      // Move moving platforms
+      for (const p of platforms) {
+        if (p.moving && !p.broken) {
+          p.x += p.dir * p.speed;
+          if (p.x < 10 || p.x + p.w > BASE_W - 10) p.dir *= -1;
+        }
+      }
+
+      // Camera follows upward progress
+      const screenTargetY = BASE_H * 0.45; // keep player around this screen y
+      if (player.y < player.maxHeight) player.maxHeight = player.y;
+      const targetCamY = Math.max(0, Math.floor(BASE_H - screenTargetY - player.y));
+      const deltaCam = targetCamY - camY;
+      camY += deltaCam * 0.15; // ease
+
+      // As we move camera up, recycle platforms below and add new ones above
+      const worldBottom = BASE_H + camY;
+      const worldTop = -200 + camY;
+      // remove/break fragile ones that were stepped on (they fall)
+      for (const p of platforms) {
+        if (p.broken) p.y += 6; // fall down quickly
+      }
+      // recycle platforms that fell far below
+      for (let i=0;i<platforms.length;i++){
+        const p = platforms[i];
+        if (p.y - camY > BASE_H + 120) {
+          // respawn above the highest
+          const highestY = Math.min(...platforms.map(pp=>pp.y));
+          const newY = highestY - rand(PLATFORM_MIN_GAP, PLATFORM_MAX_GAP);
+          platforms[i] = makePlatform(rand(20, BASE_W-20-PLATFORM_W), newY);
+        }
+      }
+
+      // Score: based on highest height reached
+      score = Math.max(score, (BASE_H - (player.maxHeight + camY)) * 0.5);
+      scoreEl.textContent = String(Math.floor(score));
+
+      // Game over: if player falls below bottom of screen (world coords)
+      if (player.y - camY > BASE_H + 40) gameOver();
+    }
+
+    // Draw
+    function drawBackground(){
+      const g = ctx.createLinearGradient(0,0,0,BASE_H);
+      g.addColorStop(0,'#0ea5e9'); g.addColorStop(1,'#0b1020');
+      ctx.fillStyle = g; ctx.fillRect(0,0,BASE_W,BASE_H);
+
+      // Faint stars
+      ctx.globalAlpha = 0.25;
+      for (let i=0;i<50;i++){
+        const x=(i*73)%BASE_W, y=(i*i*19)%(BASE_H-40);
+        ctx.fillStyle = i%2? '#e5e7eb':'#a78bfa'; ctx.fillRect(x, y, 2, 2);
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    function drawPlayer(){
+      ctx.save();
+      ctx.translate(player.x, player.y - camY);
+      ctx.rotate(player.vx * 0.03);
+      // body
+      const r = player.r;
+      const g = ctx.createLinearGradient(-r,-r,r,r);
+      g.addColorStop(0, player.colorA); g.addColorStop(1, player.colorB);
+      ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(0,0,r*0.9,r,0,0,Math.PI*2); ctx.fill();
+      // eyes
+      ctx.fillStyle='#fff'; ctx.beginPath(); ctx.arc(-r*0.25,-r*0.15, r*0.18,0,Math.PI*2); ctx.fill();
+      ctx.beginPath(); ctx.arc( r*0.25,-r*0.15, r*0.18,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle='#0f172a'; ctx.beginPath(); ctx.arc(-r*0.25,-r*0.15, r*0.08,0,Math.PI*2); ctx.fill();
+      ctx.beginPath(); ctx.arc( r*0.25,-r*0.15, r*0.08,0,Math.PI*2); ctx.fill();
+      // feet
+      ctx.fillStyle = '#0ea5e9';
+      ctx.fillRect(-r*0.6, r*0.85, r*0.5, r*0.18);
+      ctx.fillRect( r*0.1, r*0.85, r*0.5, r*0.18);
+      ctx.restore();
+    }
+
+    function drawPlatforms(){
+      for (const p of platforms) {
+        const y = p.y - camY;
+        if (y > BASE_H + 40) continue;
+        if (y < -60) continue;
+
+        if (p.broken){
+          ctx.fillStyle = 'rgba(248,113,113,0.6)';
+          ctx.fillRect(p.x, y, p.w, p.h);
+          continue;
+        }
+
+        ctx.fillStyle = p.fragile ? '#fbbf24' : getCSS('--platform','#10b981');
+        const r = 8;
+        roundRect(ctx, p.x, y, p.w, p.h, r); ctx.fill();
+
+        // little edge highlight
+        ctx.fillStyle = 'rgba(255,255,255,0.18)';
+        roundRect(ctx, p.x, y, p.w, 3, r); ctx.fill();
+
+        if (p.moving){
+          // arrows
+          ctx.fillStyle = 'rgba(2,6,23,0.35)';
+          ctx.beginPath();
+          ctx.moveTo(p.x + (p.dir>0? p.w-10:10), y-6);
+          ctx.lineTo(p.x + (p.dir>0? p.w-18:18), y-10);
+          ctx.lineTo(p.x + (p.dir>0? p.w-18:18), y-2);
+          ctx.closePath(); ctx.fill();
+        }
+      }
+    }
+
+    function drawForeground(){
+      // ground fade (at bottom)
+      const grd = ctx.createLinearGradient(0, BASE_H-80, 0, BASE_H);
+      grd.addColorStop(0, 'rgba(2,6,23,0)');
+      grd.addColorStop(1, 'rgba(2,6,23,0.6)');
+      ctx.fillStyle = grd; ctx.fillRect(0, BASE_H-80, BASE_W, 80);
+    }
+
+    function getCSS(varName, fallback){ 
+      return getComputedStyle(document.documentElement).getPropertyValue(varName).trim() || fallback;
+    }
+    function roundRect(c,x,y,w,h,r){ c.beginPath(); c.moveTo(x+r,y); c.arcTo(x+w,y,x+w,y+h,r); c.arcTo(x+w,y+h,x,y+h,r); c.arcTo(x,y+h,x,y,r); c.arcTo(x,y,x+w,y,r); c.closePath(); }
+
+    // Main loop
+    let lastTs = performance.now();
+    function loop(ts){
+      if (state !== STATE.PLAY) return;
+      const dt = Math.min(32, ts - lastTs); lastTs = ts;
+
+      update(dt);
+
+      ctx.clearRect(0,0,BASE_W,BASE_H);
+      drawBackground();
+      drawPlatforms();
+      drawPlayer();
+      drawForeground();
+
+      requestAnimationFrame(loop);
+    }
+
+    // Boot
+    resetWorld();
+    showReady();
+
+    // Helpers to draw once for title/paused
+    function draw(){
+      ctx.clearRect(0,0,BASE_W,BASE_H);
+      drawBackground();
+      drawPlatforms();
+      drawPlayer();
+      drawForeground();
+    }
+  })();
+  </script>
+</body>
+</html>
